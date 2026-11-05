@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# training logs and intermediate models (not needed for the evaluation)
+training/
+
+# reference material (not part of the project)
+exemple/
+correction/
+en.subject.pdf
