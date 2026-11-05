@@ -5,6 +5,7 @@ venv/
 
 # training logs and intermediate models (not needed for the evaluation)
 training/
+training2/
 
 # reference material (not part of the project)
 exemple/

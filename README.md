@@ -13,6 +13,7 @@ pip install -r requirements.txt
 ## Utilisation
 
 ```bash
+./snake                                                  # menu des démos (interface graphique)
 ./snake -help                                            # toutes les options
 
 # entraîner 10 sessions sans affichage et sauvegarder
@@ -38,13 +39,34 @@ pip install -r requirements.txt
 | `-speed N` | vitesse d'affichage en coups/seconde (0 = max) |
 | `-size N` | plateau N x N (bonus) |
 | `-no-lobby` | lance directement la partie, sans écran d'accueil |
+| `-menu` | ouvre le menu des démos (automatique quand `./snake` est lancé sans option) |
 | `-quiet` / `-verbose` | cache / force l'affichage de la vision dans le terminal |
 | `-eval-every N -save-best FILE` | toutes les N sessions, teste le modèle sans apprendre et garde le meilleur |
 | `-starve N` | fin de session après N coups sans manger (défaut 3 x taille², 0 = jamais) |
 | `-seed N` | parties reproductibles |
 
 Touches dans la fenêtre : `ESPACE` coup suivant, `S` mode pas à pas,
-`P` pause, `+`/`-` vitesse, `ESC` quitter.
+`P` pause, `+`/`-` vitesse, `ESC` retour au menu. Fermer la fenêtre quitte le
+programme (le modèle est quand même sauvegardé si `-save` est donné).
+
+### Menu des démos
+
+`./snake` sans option ouvre un menu qui regroupe toutes les démos de la
+correction. Pour chaque entrée, il affiche la case de la grille concernée et
+la commande équivalente :
+
+| Entrée | Ce qu'elle montre |
+|---|---|
+| Partie personnalisée | panneau de configuration (modèle, sessions, taille, vitesse, apprentissage, pas à pas, sauvegarde) |
+| Meilleur modèle | `best.txt`, 10 sessions sans apprendre |
+| Pas à pas | une session coup par coup, vision et action dans le terminal |
+| Apprentissage depuis zéro | Q-table vide : exploration, coups au hasard |
+| Entraînement qui mange | le modèle 10 000 sessions continue d'apprendre et mange des pommes |
+| Modèle 100 sessions | modèle peu entraîné, sans apprendre |
+| Plateau 8 x 8 / 15 x 15 | bonus taille, même modèle |
+| Entraînement en direct | mur de 25 écrans : 25 parties en parallèle qui partagent une seule Q-table vide, courbe d'apprentissage en direct |
+| Mur : meilleur modèle | les 25 écrans avec `best.txt`, sans apprendre |
+| Progression des modèles | chaque modèle de `models/` joue 100 sessions, graphique comparatif |
 
 ## Architecture
 
@@ -62,7 +84,9 @@ Le programme suit le schéma du sujet :
 | `src/board.py` | **Environnement** : plateau 10x10, serpent, pommes, règles, game over |
 | `src/interpreter.py` | **Interpréteur** : lit la vision (4 directions depuis la tête), la transforme en *state*, transforme les événements en *rewards* |
 | `src/agent.py` | **Agent** : Q-table, choix epsilon-greedy, mise à jour Q-learning, save/load |
-| `src/display.py` | Affichage pygame : lobby, plateau, panneau de stats, écran de résultats |
+| `src/display.py` | Affichage pygame : menu, lobby, plateau, panneau de stats, résultats, progression des modèles, mur d'écrans |
+| `src/demos.py` | Les entrées du menu (chaque démo = un jeu d'options, comme la ligne de commande) |
+| `src/navigation.py` | Les événements de navigation : fermer la fenêtre, revenir au menu |
 | `src/main.py` | Ligne de commande et boucle principale qui relie les 3 modules |
 
 La boucle d'un coup (`Game.play_session` dans `src/main.py`) :
@@ -121,7 +145,7 @@ Définies dans `DEFAULT_REWARDS` (`src/interpreter.py`) :
 | manger une pomme verte | `+10` |
 | manger une pomme rouge | `-10` |
 | se déplacer sans rien manger | `-0.1` |
-| mourir (mur, corps, longueur 0, trop longtemps sans manger) | `-100` |
+| mourir (mur, corps, longueur 0, boucle, trop longtemps sans manger) | `-100` |
 
 La mort coûte beaucoup plus cher que ce que rapporte une pomme : le serpent
 apprend d'abord à **survivre**, puis à manger. Ce réglage a donné les meilleurs
@@ -162,47 +186,74 @@ meilleure.
 
 ## Modèles fournis
 
-Dans `models/` (évalués sur 1000 parties avec `-dontlearn`, plateau 10x10) :
+Dans `models/`, évalués sur 1000 parties avec `-dontlearn`, plateau 10x10.
+La longueur est celle **en fin de session**, comme dans la grille de correction.
 
-| Modèle | Sessions d'entraînement | Longueur moyenne | Longueur max | Longueur >= 10 |
+| Modèle | Sessions | États appris | Epsilon final | Longueur moyenne | Max | >= 10 | >= 35 |
+|---|---|---|---|---|---|---|---|
+| `1sess.txt` | 1 | 1 | 1.000 | 3.0 | 4 | 0 % | 0 % |
+| `10sess.txt` | 10 | 17 | 0.995 | 3.0 | 5 | 0 % | 0 % |
+| `100sess.txt` | 100 | 52 | 0.951 | 3.5 | 7 | 0 % | 0 % |
+| `1000sess.txt` | 1 000 | 143 | 0.606 | 4.8 | 11 | 1 % | 0 % |
+| `10000sess.txt` | 10 000 | 940 | 0.007 | 23.7 | 47 | 92 % | 16 % |
+| **`best.txt`** | 56 000 | 1 602 | 0.001 | **48.7** | **79** | **99.7 %** | **90.7 %** |
+
+Les premiers modèles sont faibles : avec epsilon encore proche de 1, presque
+tous leurs coups d'entraînement étaient joués au hasard. C'est la progression
+attendue par le sujet.
+
+Même `best.txt` sur d'autres tailles de plateau (bonus) :
+
+| Plateau | Longueur moyenne | Max | >= 7 | >= 35 |
 |---|---|---|---|---|
-| `1sess.txt` | 1 | 3.0 | 4 | 0 % |
-| `10sess.txt` | 10 | 3.0 | 5 | 0 % |
-| `100sess.txt` | 100 | 3.2 | 5 | 0 % |
-| `1000sess.txt` | 1 000 | 5.2 | 11 | 0 % |
-| `10000sess.txt` | 10 000 | 8.3 | 34 | 28 % |
-| **`best.txt`** | 56 000 (meilleur checkpoint) | **49.0** | **81** | **100 %** |
+| 8 x 8 | 37.1 | 60 | 99.7 % | 68 % |
+| 10 x 10 | 48.7 | 79 | 99.7 % | 91 % |
+| 12 x 12 | 62.1 | 96 | 99.9 % | 96 % |
+| 15 x 15 | 78.4 | 128 | 99.8 % | 97 % |
 
-Avec `best.txt`, la longueur atteint **35 ou plus dans 89 % des parties**.
+### Comment `best.txt` a été obtenu
 
-Même modèle sur d'autres tailles de plateau (bonus) :
-
-| Plateau | Longueur moyenne | Longueur >= 7 | Longueur >= 35 |
-|---|---|---|---|
-| 8 x 8 | 37.5 | 100 % | 69 % |
-| 10 x 10 | 49.0 | 100 % | 89 % |
-| 12 x 12 | 60.8 | 100 % | 94 % |
-| 15 x 15 | 80.2 | 100 % | 98 % |
-
-Le meilleur modèle a été obtenu ainsi (10 entraînements avec des seeds
-différentes, puis le meilleur a été gardé après une nouvelle évaluation) :
+10 entraînements de 60 000 sessions avec des seeds différentes, en gardant à
+chaque fois le meilleur checkpoint (`-eval-every 1000 -save-best`), puis
+chaque checkpoint a été réévalué sur 1000 nouvelles parties :
 
 ```bash
 ./snake -sessions 60000 -visual off -seed 2 -eval-every 1000 \
         -save-best models/best.txt
 ```
 
-Note : une session s'arrête aussi si le serpent passe `3 x taille²` coups
-(300 en 10x10) sans manger de pomme. Sans cette sécurité, un agent qui
-n'apprend plus (`-dontlearn`) peut tourner en rond à l'infini. Elle se
-désactive avec `-starve 0`.
+`best.txt` a été entraîné **avant** l'ajout de la règle `loop` (voir
+ci-dessous). Après l'ajout de la règle, les 10 entraînements ont été refaits :
+le meilleur nouveau modèle atteint 46.8 de moyenne et 87 % de parties >= 35,
+contre 48.7 et 91 % pour `best.txt` réévalué avec la nouvelle règle. `best.txt`
+a donc été gardé. Les modèles 1 à 10 000 sessions ont été réentraînés avec la
+règle (seed 42).
+
+### Les boucles
+
+Le state n'a pas de mémoire : quand aucune pomme n'est alignée avec la tête,
+le serpent peut repasser éternellement par le même circuit. Deux règles du
+plateau (`Board.step`) arrêtent alors la session, comptée comme une mort
+(`-100`) :
+
+- **`loop`** : le serpent revient **exactement** dans une position déjà
+  occupée depuis la dernière pomme (mêmes cases, mêmes pommes). Il tourne en
+  rond, la session s'arrête tout de suite ;
+- **`starved`** : sécurité supplémentaire, `3 x taille²` coups (300 en 10x10)
+  sans manger. Elle se désactive avec `-starve 0`.
+
+Punir les boucles améliore aussi l'apprentissage : avec cette règle, le
+modèle de 10 000 sessions est passé de 8 à 24 de longueur moyenne, et de 87 %
+à 2 % de parties qui bouclent.
 
 ## Bonus
 
 - **Longueur** : voir le tableau ci-dessus.
-- **Interface** : lobby de configuration (modèle, sessions, taille, vitesse,
-  apprentissage, pas à pas, sauvegarde), panneau de statistiques avec la vision
-  dessinée, écran *game over* et écran de résultats avec graphique.
+- **Interface** : menu des démos (souris ou clavier), mur de 25 parties en
+  parallèle pour voir l'apprentissage en direct, lobby de configuration
+  (modèle, sessions, taille, vitesse, apprentissage, pas à pas, sauvegarde),
+  panneau de statistiques avec la vision dessinée, écran *game over*, écran de
+  résultats avec graphique et écran de progression qui compare tous les modèles.
 - **Taille du plateau** : `-size N` (5 à 30), le même modèle fonctionne car le
   state ne dépend pas de la taille.
 
@@ -220,10 +271,10 @@ flake8 . snake
 | Part 1 Board | `./snake -sessions 3` (nouveau modèle) puis `./snake -load models/best.txt -dontlearn -sessions 3` ; règles dans `Board.step` (`src/board.py`) |
 | Part 2 State | vision en croix dans le terminal à chaque coup ; l'agent ne reçoit que `state` (`Game.play_session`, `get_state` dans `src/interpreter.py`) |
 | Part 3 Action | `-> UP` / `-> LEFT`... affiché dans le terminal après chaque vision |
-| Part 4 Rewards | `./snake -load models/1000sess.txt -sessions 5` (le serpent apprend et mange des pommes) ; valeurs dans `DEFAULT_REWARDS` |
+| Part 4 Rewards | `./snake -load models/10000sess.txt -sessions 5` (le serpent apprend et mange des pommes) ; valeurs dans `DEFAULT_REWARDS` |
 | Part 5 Q-learning | `Agent.update` (formule) et `Agent.choose_action` (epsilon : coups au hasard) dans `src/agent.py` |
 | Features | `./snake -sessions 10 -save models/test.txt -visual off`, `-load`, `-dontlearn`, `-step-by-step`, modèles 1/10/100 dans `models/` |
-| Testing trained models | `./snake -load models/best.txt -sessions 10 -dontlearn -visual off` (longueur >= 10 dans 100 % des sessions) |
-| Bonus longueur | même commande (longueur >= 35 dans ~89 % des sessions) |
-| Bonus interface | `./snake -load models/best.txt -dontlearn -sessions 5` : lobby, jeu, game over, résultats |
+| Testing trained models | `./snake -load models/best.txt -sessions 10 -dontlearn -visual off` (longueur finale >= 10 dans 99.7 % des sessions) |
+| Bonus longueur | même commande (longueur >= 35 dans ~91 % des sessions) |
+| Bonus interface | `./snake` : menu, puis « Meilleur modèle » (jeu, game over, résultats) et « Progression des modèles » |
 | Bonus taille | `./snake -load models/best.txt -dontlearn -sessions 5 -size 8` puis `-size 15` |

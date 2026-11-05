@@ -12,12 +12,15 @@ import sys
 from src.agent import Agent
 from src.board import Board
 from src.interpreter import get_vision, get_state, get_reward, vision_to_text
+from src.navigation import Back, Quit
 
 
 def build_parser():
     p = argparse.ArgumentParser(
-        prog="snake", allow_abbrev=False,
+        prog="snake", allow_abbrev=False, add_help=False,
         description="Learn2Slither: a snake trained with Q-learning.")
+    p.add_argument("-h", "-help", "--help", action="help",
+                   help="show this help message and exit")
     p.add_argument("-sessions", "--sessions", type=int, default=1,
                    metavar="N", help="number of sessions (games) to play")
     p.add_argument("-load", "--load", metavar="FILE",
@@ -36,6 +39,9 @@ def build_parser():
                    help="board size N x N (default: 10)")
     p.add_argument("-no-lobby", "--no-lobby", action="store_true",
                    help="skip the lobby screen in visual mode")
+    p.add_argument("-menu", "--menu", action="store_true",
+                   help="open the main menu of demos (default when "
+                   "./snake is run without any option)")
     p.add_argument("-quiet", "--quiet", action="store_true",
                    help="do not print the vision in the terminal")
     p.add_argument("-verbose", "--verbose", action="store_true",
@@ -184,7 +190,7 @@ class Game:
             print("Sessions %d/%d: mean length = %.1f, best = %d, "
                   "epsilon = %.3f" % (
                       i, sessions,
-                      sum(x["max_length"] for x in last) / len(last),
+                      sum(x["length"] for x in last) / len(last),
                       max(x["max_length"] for x in last), self.agent.epsilon))
 
     def checkpoint(self, i):
@@ -199,7 +205,7 @@ class Game:
         tested = self.results
         agent.learn, self.gui, self.verbose = learn, gui, verbose
         self.results = results
-        mean = sum(r["max_length"] for r in tested) / len(tested)
+        mean = sum(r["length"] for r in tested) / len(tested)
         msg = "  test after %d sessions: mean length = %.2f" % (i, mean)
         if mean > self.best_tested:
             self.best_tested = mean
@@ -209,15 +215,19 @@ class Game:
 
 
 def summary(results):
+    """Final lines in the terminal. Mean and >= 10 use the length at the
+    end of each session, like the evaluation grid."""
     if not results:
         return
-    lengths = [r["max_length"] for r in results]
     print("Game over, max length = %d, max duration = %d" % (
-        max(lengths), max(r["duration"] for r in results)))
+        max(r["max_length"] for r in results),
+        max(r["duration"] for r in results)))
     if len(results) > 1:
-        print("Mean length = %.2f, length >= 10 in %d%% of the sessions"
-              % (sum(lengths) / len(lengths),
-                 100 * sum(x >= 10 for x in lengths) // len(lengths)))
+        lengths = [r["length"] for r in results]
+        print("Mean final length = %.2f, final length >= 10 in %d%% of the "
+              "sessions" % (sum(lengths) / len(lengths),
+                            100 * sum(x >= 10 for x in lengths)
+                            // len(lengths)))
 
 
 def save_model(agent, path):
@@ -230,55 +240,201 @@ def save_model(agent, path):
     print("Save learning state in %s" % path)
 
 
+def play(options, args, gui=None):
+    """Play the sessions described by `options`. Returns the results.
+
+    ESC (Back) stops the sessions early; the model is still saved.
+    """
+    agent = make_agent(options, args)
+    game = Game(options, args, agent, gui)
+    try:
+        game.run()
+    except Back:
+        print("Back to menu.")
+    except (KeyboardInterrupt, Quit):
+        summary(game.results)
+        save_model(agent, options["save"])
+        raise
+    summary(game.results)
+    save_model(agent, options["save"])
+    return game.results
+
+
+def benchmark(gui, args, games=100):
+    """Menu entry: every model of models/ plays `games` sessions without
+    learning (no display), then a chart compares them."""
+    from src.display import list_models
+    models = []
+    for path in list_models():
+        agent = Agent(seed=args.seed)
+        try:
+            agent.load(path)
+        except (OSError, ValueError):
+            continue
+        models.append((agent.sessions, path, agent))
+    models.sort(key=lambda m: m[0])
+    rows = []
+    total = len(models) * games
+    for trained, path, agent in models:
+        agent.learn = False
+        options = {"sessions": games, "size": 10, "learn": False,
+                   "load": path, "save": None}
+        game = Game(options, args, agent)
+        game.verbose = False
+        name = path.split("/")[-1]
+        for i in range(games):
+            game.play_session(i + 1)
+            if i % 5 == 4:
+                gui.bench_progress(rows, name, len(rows) * games + i + 1,
+                                   total)
+        lengths = [r["length"] for r in game.results]
+        rows.append({
+            "name": name, "trained": trained, "games": games,
+            "mean": sum(lengths) / games, "max": max(lengths),
+            "ge10": 100 * sum(x >= 10 for x in lengths) // games,
+            "ge35": 100 * sum(x >= 35 for x in lengths) // games,
+        })
+        print("%-15s %6d sessions trained: mean length = %.1f, max = %d"
+              % (name, trained, rows[-1]["mean"], rows[-1]["max"]))
+    if rows:
+        gui.bench_results(rows)
+    else:
+        gui.message("Aucun modèle", "Le dossier models/ est vide.")
+
+
+def wall(gui, args, load=None, learn=True, count=25):
+    """Menu entry: `count` games played at the same time, all sharing ONE
+    agent (one Q-table). Every move of every game updates the table."""
+    agent = Agent(seed=args.seed)
+    if load:
+        agent.load(load)
+    agent.learn = learn
+    boards = [Board(size=10, starve_limit=300) for _ in range(count)]
+    states = [get_state(get_vision(b)) for b in boards]
+    dead_until = [0] * count     # time until which a dead game is shown
+    stats = {"sessions": 0, "lengths": [], "curve": [], "best": 0,
+             "learn": learn, "model": load or "nouvelle Q-table"}
+    while True:
+        steps, slow = gui.wall_speed()
+        now = gui.ticks()
+        for _ in range(steps):
+            for i, board in enumerate(boards):
+                if board.done:
+                    if now < dead_until[i]:
+                        continue
+                    board.reset()
+                    states[i] = get_state(get_vision(board))
+                state = states[i]
+                action = agent.choose_action(state)
+                event = board.step(action)
+                next_state = None
+                if not board.done:
+                    next_state = get_state(get_vision(board))
+                agent.update(state, action, get_reward(event), next_state,
+                             board.done)
+                states[i] = next_state
+                if board.done:
+                    agent.end_session()
+                    stats["sessions"] += 1
+                    stats["lengths"].append(board.length)
+                    stats["best"] = max(stats["best"], board.max_length)
+                    if len(stats["lengths"]) % 100 == 0:
+                        last = stats["lengths"][-100:]
+                        stats["curve"].append(sum(last) / 100)
+                    dead_until[i] = now + (600 if slow else 0)
+        stats["epsilon"] = agent.epsilon
+        stats["states"] = len(agent.q_table)
+        gui.draw_wall(boards, stats)
+
+
+def run_visual(args, options):
+    """Graphical mode: main menu, lobby, games, results."""
+    from src.demos import DEMOS, demo_options
+    from src.display import Gui
+    gui = Gui(options["size"], options["speed"], options["step_by_step"])
+    if args.start_menu:
+        screen = "menu"
+    else:
+        screen = "game" if args.no_lobby else "lobby"
+    sel = 1
+    try:
+        while True:
+            if screen == "menu":
+                entry = gui.menu(DEMOS, sel)
+                sel = DEMOS.index(entry)
+                if entry["kind"] == "quit":
+                    break
+                if entry["kind"] == "config":
+                    screen = "lobby"
+                elif entry["kind"] == "bench":
+                    try:
+                        benchmark(gui, args)
+                    except Back:
+                        pass
+                    continue
+                elif entry["kind"] == "wall":
+                    try:
+                        wall(gui, args, **entry["options"])
+                    except Back:
+                        pass
+                    except (OSError, ValueError) as e:
+                        gui.message("Impossible de lancer le mur", str(e))
+                    continue
+                else:
+                    options = demo_options(entry)
+                    gui.configure(options["speed"], options["step_by_step"])
+                    screen = "game"
+            if screen == "lobby":
+                try:
+                    options = gui.lobby(options)
+                except Back:
+                    screen = "menu"
+                    continue
+            gui.resize(options["size"])
+            try:
+                results = play(options, args, gui)
+            except (OSError, ValueError) as e:
+                gui.message("Impossible de lancer la partie", str(e))
+                screen = "menu"
+                continue
+            gui.results(results, options)
+            screen = "menu"
+    except Quit:
+        print("Window closed.")
+    finally:
+        gui.close()
+
+
 def run(args):
     options = {
         "sessions": args.sessions, "load": args.load, "save": args.save,
         "size": args.size, "learn": not args.dontlearn,
         "speed": args.speed, "step_by_step": args.step_by_step,
     }
-    gui = None
     if args.visual == "on":
-        from src.display import Gui, Quit
-        gui = Gui(args.size, args.speed, args.step_by_step)
-    while True:
-        game = None
-        try:
-            if gui and not args.no_lobby:
-                options = gui.lobby(options)
-                gui.resize(options["size"])
-            agent = make_agent(options, args)
-            game = Game(options, args, agent, gui)
-            game.run()
-        except (KeyboardInterrupt, Exception) as e:
-            if gui and isinstance(e, Quit):
-                print("Window closed.")
-            elif isinstance(e, KeyboardInterrupt):
-                # a second Ctrl+C must not break the save
-                signal.signal(signal.SIGINT, signal.SIG_IGN)
-                print("\nInterrupted.")
-            else:
-                raise
-            if game:
-                summary(game.results)
-                save_model(game.agent, options["save"])
-            break
-        summary(game.results)
-        save_model(agent, options["save"])
-        if not gui:
-            break
-        try:
-            gui.results(game.results, options)
-        except Quit:
-            break
-        args.no_lobby = False
-    if gui:
-        gui.close()
+        run_visual(args, options)
+    else:
+        play(options, args)
+
+
+def on_ctrl_c(signum, frame):
+    """First Ctrl+C stops the program cleanly (the model is still saved);
+    the next ones are ignored so they cannot break the save."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    raise KeyboardInterrupt
 
 
 def main(argv=None):
+    signal.signal(signal.SIGINT, on_ctrl_c)
     parser = build_parser()
+    if argv is None:
+        argv = sys.argv[1:]
+    # write each line at once, even when the output goes to a file
+    sys.stdout.reconfigure(line_buffering=True)
     args = parser.parse_args(argv)
     check_args(parser, args)
+    # ./snake alone (or -menu) opens the main menu of demos
+    args.start_menu = args.menu or not argv
     try:
         run(args)
     except KeyboardInterrupt:

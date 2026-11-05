@@ -1,13 +1,16 @@
-"""Graphical interface (pygame): lobby, board view and results screen.
+"""Graphical interface (pygame): menu, lobby, board, results and walls.
 
 This module only DRAWS things and reads the keyboard. It never takes a
 decision for the snake.
 """
 
+import json
 import os
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame  # noqa: E402
+
+from src.navigation import Back, Quit  # noqa: E402
 
 # ---------------------------------------------------------------- colors
 BG = (24, 26, 36)
@@ -27,21 +30,25 @@ LEAF = (21, 128, 61)
 WARN = (251, 191, 36)
 
 SPEEDS = (1, 2, 4, 8, 15, 30, 60, 120, 0)   # moves per second, 0 = max
+# wall of games: (moves per game for each frame, frames per second)
+WALL_SPEEDS = ((1, 2), (1, 5), (1, 10), (1, 30), (2, 30), (5, 30),
+               (20, 30), (100, 30))
 PANEL_W = 320
 MARGIN = 24
 MIN_H = 700
 
 
 EVENTS = {
-    "hit_wall": "hit a wall",
-    "hit_self": "hit its own body",
-    "length_0": "length dropped to 0",
-    "starved": "no apple for too long",
+    "hit_wall": "a percuté un mur",
+    "hit_self": "s'est mordu",
+    "length_0": "longueur tombée à 0",
+    "starved": "trop longtemps sans manger",
+    "loop": "tourne en rond",
 }
 
 
 def speed_label(speed):
-    return "max" if speed == 0 else "%d moves/s" % speed
+    return "max" if speed == 0 else "%d coups/s" % speed
 
 
 def nearest_speed_index(speed):
@@ -51,8 +58,20 @@ def nearest_speed_index(speed):
     return best
 
 
-class Quit(Exception):
-    """Raised when the user closes the window or presses ESC."""
+def wrap(text, font, width):
+    """Cut a text into lines that fit in `width` pixels."""
+    lines, line = [], ""
+    for word in text.split():
+        test = (line + " " + word).strip()
+        if font.size(test)[0] <= width:
+            line = test
+        else:
+            if line:
+                lines.append(line)
+            line = word
+    if line:
+        lines.append(line)
+    return lines
 
 
 class Gui:
@@ -63,13 +82,23 @@ class Gui:
         self.font_title = pygame.font.Font(None, 44)
         self.font = pygame.font.Font(None, 28)
         self.font_small = pygame.font.Font(None, 22)
+        self.font_tiny = pygame.font.Font(None, 16)
+        self.wall_i = 3           # speed of the wall of games
         self.font_mono = pygame.font.SysFont("monospace", 15, bold=True)
         self.clock = pygame.time.Clock()
         self.speed_i = nearest_speed_index(speed)
         self.step_by_step = step_by_step
         self.paused = False
         self.screen = None
+        self.clicks = []          # mouse clicks of the last _events() call
+        self.mouse = (-1, -1)     # last mouse position
         self.resize(board_size)
+
+    def configure(self, speed, step_by_step):
+        """Speed and step mode used by the next game."""
+        self.speed_i = nearest_speed_index(speed)
+        self.step_by_step = step_by_step
+        self.paused = False
 
     # ------------------------------------------------------------- helpers
     @property
@@ -100,15 +129,25 @@ class Gui:
         return rect
 
     def _events(self):
-        """Common events. Returns the list of key codes pressed."""
+        """Common events. Returns the list of key codes pressed.
+
+        Closing the window raises Quit, ESC raises Back (main menu).
+        """
         keys = []
+        self.clicks = []
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 raise Quit()
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
-                    raise Quit()
+                    raise Back()
                 keys.append(event.key)
+            elif event.type == pygame.MOUSEMOTION:
+                self.mouse = event.pos
+            elif (event.type == pygame.MOUSEBUTTONDOWN
+                  and event.button == 1):
+                self.mouse = event.pos
+                self.clicks.append(event.pos)
         return keys
 
     def _game_keys(self, keys):
@@ -192,19 +231,19 @@ class Gui:
         y = 30
         self.text("Learn2Slither", self.font_title, ACCENT, (x, y))
         y += 44
-        mode = "LEARNING" if info["learn"] else "NO LEARNING"
+        mode = "APPRENTISSAGE" if info["learn"] else "SANS APPRENTISSAGE"
         self.text(mode, self.font_small,
                   APPLE_GREEN if info["learn"] else WARN, (x, y))
         y += 28
         rows = [
             ("Session", "%d / %d" % (info["session"], info["sessions"])),
-            ("Length", info["length"]),
-            ("Max length (session)", info["max_length"]),
-            ("Best length (all)", info["best_length"]),
-            ("Duration", info["duration"]),
-            ("Last action", info["action"] or "-"),
+            ("Longueur", info["length"]),
+            ("Longueur max (session)", info["max_length"]),
+            ("Meilleure longueur", info["best_length"]),
+            ("Durée", info["duration"]),
+            ("Dernière action", info["action"] or "-"),
             ("Epsilon", "%.3f" % info["epsilon"] if info["learn"] else "-"),
-            ("Speed", speed_label(self.speed)),
+            ("Vitesse", speed_label(self.speed)),
         ]
         for label, value in rows:
             self.text(label, self.font_small, MUTED, (x, y))
@@ -212,18 +251,18 @@ class Gui:
                       right=True)
             y += 28
         y += 6
-        self.text("Snake vision", self.font_small, MUTED, (x, y))
+        self.text("Vision du serpent", self.font_small, MUTED, (x, y))
         y += 22
         y = self._draw_vision(info.get("vision_text", ""), x, y)
         y = max(y + 10, h - 150)
-        state = "STEP-BY-STEP" if self.step_by_step else (
-            "PAUSED" if self.paused else "RUNNING")
-        self.text(state, self.font, WARN if state != "RUNNING" else ACCENT,
+        state = "PAS À PAS" if self.step_by_step else (
+            "PAUSE" if self.paused else "EN COURS")
+        self.text(state, self.font, WARN if state != "EN COURS" else ACCENT,
                   (x, y))
         y += 30
-        for line in ("SPACE: next step    S: step mode",
-                     "P: pause    +/-: speed",
-                     "ESC: quit"):
+        for line in ("ESPACE : coup suivant   S : pas à pas",
+                     "P : pause    +/- : vitesse",
+                     "ÉCHAP : retour au menu"):
             self.text(line, self.font_small, MUTED, (x, y))
             y += 20
 
@@ -248,7 +287,7 @@ class Gui:
         self.draw_panel(info)
         if dead:
             self._overlay("GAME OVER",
-                          "%s  -  length %d (max %d)" % (
+                          "%s  -  longueur %d (max %d)" % (
                               EVENTS.get(info["event"], info["event"]),
                               info["length"], info["max_length"]))
         pygame.display.flip()
@@ -304,14 +343,14 @@ class Gui:
     # -------------------------------------------------------------- lobby
     def lobby(self, options):
         """Configuration screen. `options` is a dict, returned modified."""
-        models = ["(new model)"] + list_models()
+        models = ["(nouveau modèle)"] + list_models()
         if options["load"] and options["load"] not in models:
             models.append(options["load"])
         model_i = models.index(options["load"]) if options["load"] else 0
         sessions_list = [1, 5, 10, 20, 50, 100, 1000, 10000]
         if options["sessions"] not in sessions_list:
             sessions_list = sorted(sessions_list + [options["sessions"]])
-        save_list = ["no"] + ([options["save"]] if options["save"] else [])
+        save_list = ["non"] + ([options["save"]] if options["save"] else [])
         save_list.append("models/lobby.txt")
         save_i = 1 if options["save"] else 0
         fields = ["model", "sessions", "size", "speed", "learn", "step",
@@ -323,16 +362,16 @@ class Gui:
                 "sessions": str(options["sessions"]),
                 "size": "%d x %d" % (options["size"], options["size"]),
                 "speed": speed_label(self.speed),
-                "learn": "ON" if options["learn"] else "OFF (-dontlearn)",
-                "step": "ON" if self.step_by_step else "OFF",
+                "learn": "OUI" if options["learn"] else "NON (-dontlearn)",
+                "step": "OUI" if self.step_by_step else "NON",
                 "save": save_list[save_i],
                 "start": "",
             }
             labels = {
-                "model": "Model", "sessions": "Sessions",
-                "size": "Board size", "speed": "Speed",
-                "learn": "Learning", "step": "Step-by-step",
-                "save": "Save model to", "start": "START",
+                "model": "Modèle", "sessions": "Sessions",
+                "size": "Taille du plateau", "speed": "Vitesse",
+                "learn": "Apprentissage", "step": "Pas à pas",
+                "save": "Sauvegarder dans", "start": "LANCER",
             }
             self._draw_lobby(fields, labels, values, sel, models[model_i])
             for key in self._events():
@@ -385,7 +424,7 @@ class Gui:
         self._title_snake(w // 2, 70)
         self.text("Learn2Slither", self.font_big, TEXT, (w // 2, 140),
                   center=True)
-        self.text("a snake that learns by reinforcement (Q-learning)",
+        self.text("un serpent qui apprend par renforcement (Q-learning)",
                   self.font, MUTED, (w // 2, 188), center=True)
         box = pygame.Rect(w // 2 - 300, 220, 600, 44 * len(fields) + 24)
         pygame.draw.rect(self.screen, PANEL, box, border_radius=16)
@@ -396,7 +435,7 @@ class Gui:
                 pygame.draw.rect(self.screen, CARD, row, border_radius=10)
             if f == "start":
                 color = APPLE_GREEN if i == sel else TEXT
-                self.text("START  (ENTER)", self.font_title, color,
+                self.text("LANCER  (ENTRÉE)", self.font_title, color,
                           row.center, center=True)
             else:
                 self.text(labels[f], self.font, MUTED,
@@ -411,8 +450,8 @@ class Gui:
         if info:
             self.text(info, self.font_small, MUTED, (w // 2, box.bottom + 18),
                       center=True)
-        self.text("UP/DOWN: choose    LEFT/RIGHT: change    "
-                  "ENTER: start    ESC: quit",
+        self.text("HAUT/BAS : choisir    GAUCHE/DROITE : modifier    "
+                  "ENTRÉE : lancer    ÉCHAP : menu",
                   self.font_small, MUTED, (w // 2, h - 28), center=True)
         pygame.display.flip()
 
@@ -431,29 +470,34 @@ class Gui:
 
     # ------------------------------------------------------------ results
     def results(self, results, options):
-        """Final screen with statistics. Returns 'lobby' or raises Quit."""
+        """Final screen with statistics. Returns when the user leaves it."""
         while True:
             self._draw_results(results, options)
-            for key in self._events():
-                if key in (pygame.K_RETURN, pygame.K_KP_ENTER,
-                           pygame.K_SPACE, pygame.K_l):
-                    return "lobby"
+            try:
+                keys = self._events()
+            except Back:
+                return
+            if self.clicks or any(k in (pygame.K_RETURN, pygame.K_KP_ENTER,
+                                        pygame.K_SPACE) for k in keys):
+                return
             self.clock.tick(30)
 
     def _draw_results(self, results, options):
         self.screen.fill(BG)
         w, h = self.screen.get_size()
-        self.text("Results", self.font_big, TEXT, (w // 2, 60), center=True)
-        lengths = [r["max_length"] for r in results] or [0]
-        n = len(results)
+        self.text("Résultats", self.font_big, TEXT, (w // 2, 60), center=True)
+        # final length of each session (what the evaluation grid checks)
+        lengths = [r["length"] for r in results] or [0]
+        n = max(1, len(results))
+        best = max([r["max_length"] for r in results] or [0])
+        duration = max([r["duration"] for r in results] or [0])
+        ge10 = 100 * sum(x >= 10 for x in lengths) // n
         tiles = [
-            ("Sessions", str(n)),
-            ("Best length", str(max(lengths))),
-            ("Mean length", "%.1f" % (sum(lengths) / max(1, n))),
-            ("Max duration", str(max([r["duration"] for r in results] or
-                                     [0]))),
-            ("Length >= 10", "%d%%" % (100 * sum(x >= 10 for x in lengths)
-                                       // max(1, n))),
+            ("Sessions", str(len(results))),
+            ("Meilleure longueur", str(best)),
+            ("Longueur moyenne", "%.1f" % (sum(lengths) / n)),
+            ("Durée max", str(duration)),
+            ("Longueur >= 10", "%d%%" % ge10),
         ]
         tw = (w - 2 * MARGIN - 4 * 12) // 5
         for i, (label, value) in enumerate(tiles):
@@ -465,18 +509,18 @@ class Gui:
                       (r.centerx, r.y + 70), center=True)
         chart = pygame.Rect(MARGIN, 225, w - 2 * MARGIN, h - 225 - 70)
         self._chart(chart, lengths)
-        mode = "learning" if options["learn"] else "no learning"
-        model = options["load"] or "new model"
-        self.text("%s  |  %s  |  board %dx%d" % (model, mode, options["size"],
-                                                 options["size"]),
+        mode = "apprentissage" if options["learn"] else "sans apprentissage"
+        model = options["load"] or "nouveau modèle"
+        size = options["size"]
+        self.text("%s  |  %s  |  plateau %dx%d" % (model, mode, size, size),
                   self.font_small, MUTED, (w // 2, h - 52), center=True)
-        self.text("ENTER: back to lobby    ESC: quit", self.font_small,
+        self.text("ENTRÉE / ÉCHAP : retour au menu", self.font_small,
                   TEXT, (w // 2, h - 28), center=True)
         pygame.display.flip()
 
     def _chart(self, rect, values):
         pygame.draw.rect(self.screen, PANEL, rect, border_radius=12)
-        self.text("Max length per session", self.font_small, MUTED,
+        self.text("Longueur finale par session", self.font_small, MUTED,
                   (rect.x + 14, rect.y + 10))
         area = pygame.Rect(rect.x + 44, rect.y + 36, rect.w - 60,
                            rect.h - 60)
@@ -501,6 +545,326 @@ class Gui:
                               max(1, int(bw) - 2), bh),
                              border_radius=2)
 
+    # ---------------------------------------------------------- main menu
+    def menu(self, entries, sel=1):
+        """Main menu listing the demos. Returns the chosen entry.
+
+        ESC or closing the window in the menu quits the program.
+        """
+        self.resize(10)
+        while True:
+            rows = self._draw_menu(entries, sel)
+            try:
+                keys = self._events()
+            except Back:
+                raise Quit()
+            for i, rect in enumerate(rows):
+                if any(rect.collidepoint(c) for c in self.clicks):
+                    return entries[i]
+                if rect.collidepoint(self.mouse):
+                    sel = i
+            for key in keys:
+                if key in (pygame.K_UP, pygame.K_w):
+                    sel = (sel - 1) % len(entries)
+                elif key in (pygame.K_DOWN, pygame.K_s, pygame.K_TAB):
+                    sel = (sel + 1) % len(entries)
+                elif key in (pygame.K_RETURN, pygame.K_KP_ENTER,
+                             pygame.K_SPACE):
+                    return entries[sel]
+            self.clock.tick(30)
+
+    def _draw_menu(self, entries, sel):
+        self.screen.fill(BG)
+        w, h = self.screen.get_size()
+        self._title_snake(MARGIN + 540, 92)
+        self.text("Learn2Slither", self.font_big, TEXT, (MARGIN, 66))
+        self.text("Menu des démos et tests de correction", self.font, MUTED,
+                  (MARGIN + 4, 126))
+        # left column: the list of entries, grouped by section
+        col_w = 380
+        y = 156
+        section = None
+        rows = []
+        for i, entry in enumerate(entries):
+            if entry["section"] != section:
+                section = entry["section"]
+                if section:
+                    y += 6
+                    self.text(section.upper(), self.font_small, ACCENT,
+                              (MARGIN + 12, y))
+                    y += 20
+                else:
+                    y += 10
+            row = pygame.Rect(MARGIN, y, col_w, 28)
+            rows.append(row)
+            if i == sel:
+                pygame.draw.rect(self.screen, CARD, row, border_radius=9)
+                pygame.draw.circle(self.screen, APPLE_GREEN,
+                                   (row.x + 14, row.centery), 5)
+            color = TEXT if i == sel else MUTED
+            if entry["kind"] == "quit" and i != sel:
+                color = APPLE_RED
+            self.text(entry["title"], self.font, color,
+                      (row.x + 28, row.y + 6))
+            y += 30
+        # right card: details of the selected entry
+        entry = entries[sel]
+        card = pygame.Rect(MARGIN + col_w + 24, 156,
+                           w - (MARGIN + col_w + 24) - MARGIN, h - 156 - 64)
+        pygame.draw.rect(self.screen, PANEL, card, border_radius=16)
+        x, cy, cw = card.x + 22, card.y + 22, card.w - 44
+        self.text(entry["title"], self.font_title, TEXT, (x, cy))
+        cy += 52
+        for line in wrap(entry["text"], self.font, cw):
+            self.text(line, self.font, MUTED, (x, cy))
+            cy += 26
+        if entry["grid"]:
+            cy += 18
+            self.text("CASE DE LA GRILLE", self.font_small, ACCENT, (x, cy))
+            cy += 22
+            for line in wrap(entry["grid"], self.font, cw):
+                self.text(line, self.font, TEXT, (x, cy))
+                cy += 26
+        if entry["command"]:
+            cy += 18
+            self.text("COMMANDE ÉQUIVALENTE", self.font_small, ACCENT,
+                      (x, cy))
+            cy += 24
+            lines = wrap(entry["command"], self.font_mono, cw - 24)
+            box = pygame.Rect(x, cy, cw, 18 * len(lines) + 20)
+            pygame.draw.rect(self.screen, BG, box, border_radius=8)
+            for i, line in enumerate(lines):
+                self.text(line, self.font_mono, APPLE_GREEN,
+                          (x + 12, cy + 10 + 18 * i))
+        self.text("HAUT/BAS ou souris : choisir      ENTRÉE ou clic : lancer"
+                  "      ÉCHAP : quitter", self.font_small, MUTED,
+                  (w // 2, h - 30), center=True)
+        pygame.display.flip()
+        return rows
+
+    # ------------------------------------------------- models benchmark
+    def bench_progress(self, rows, current, done, total):
+        """Screen shown while the models are being tested."""
+        self._draw_bench(rows, "Test en cours : %s" % current, done / total)
+        self._events()          # ESC -> Back, window closed -> Quit
+
+    def bench_results(self, rows):
+        while True:
+            self._draw_bench(rows, None, 1.0)
+            try:
+                keys = self._events()
+            except Back:
+                return
+            if self.clicks or any(k in (pygame.K_RETURN, pygame.K_KP_ENTER,
+                                        pygame.K_SPACE) for k in keys):
+                return
+            self.clock.tick(30)
+
+    def _draw_bench(self, rows, status, progress):
+        self.screen.fill(BG)
+        w, h = self.screen.get_size()
+        self.text("Progression des modèles", self.font_big, TEXT,
+                  (w // 2, 56), center=True)
+        sub = status or ("Chaque modèle a joué %d sessions sans apprendre, "
+                         "plateau 10x10" % (rows[0]["games"] if rows else 0))
+        self.text(sub, self.font, MUTED, (w // 2, 106), center=True)
+        bar = pygame.Rect(MARGIN, 130, w - 2 * MARGIN, 8)
+        pygame.draw.rect(self.screen, CARD, bar, border_radius=4)
+        pygame.draw.rect(self.screen, ACCENT,
+                         (bar.x, bar.y, int(bar.w * progress), bar.h),
+                         border_radius=4)
+        panel = pygame.Rect(MARGIN, 160, w - 2 * MARGIN, h - 160 - 60)
+        pygame.draw.rect(self.screen, PANEL, panel, border_radius=16)
+        heads = [("Modèle", 0), ("Sessions", 190), ("Longueur moyenne", 300),
+                 ("Max", -250), (">= 10", -170), (">= 35", -90)]
+        y = panel.y + 18
+        for label, dx in heads:
+            hx = panel.x + 22 + dx if dx >= 0 else panel.right + dx
+            self.text(label.upper(), self.font_small, ACCENT, (hx, y))
+        y += 34
+        top = max([r["mean"] for r in rows] + [10])
+        chart_x, chart_w = panel.x + 322, panel.w - 322 - 340
+        row_h = min(56, (panel.bottom - y - 10) // max(1, len(rows)))
+        for r in rows:
+            self.text(r["name"], self.font, TEXT, (panel.x + 22, y + 8))
+            self.text(str(r["trained"]), self.font, MUTED,
+                      (panel.x + 212, y + 8))
+            track = pygame.Rect(chart_x, y + 6, chart_w, 22)
+            pygame.draw.rect(self.screen, CARD, track, border_radius=5)
+            fill = int(chart_w * r["mean"] / top)
+            color = APPLE_GREEN if r["mean"] >= 10 else SNAKE_BODY
+            pygame.draw.rect(self.screen, color,
+                             (track.x, track.y, max(2, fill), track.h),
+                             border_radius=5)
+            ten = track.x + int(chart_w * 10 / top)
+            pygame.draw.line(self.screen, WARN, (ten, track.y - 3),
+                             (ten, track.bottom + 3), 2)
+            self.text("%.1f" % r["mean"], self.font, TEXT,
+                      (track.right + 10, y + 8))
+            for value, dx in ((str(r["max"]), -250),
+                              ("%d%%" % r["ge10"], -170),
+                              ("%d%%" % r["ge35"], -90)):
+                self.text(value, self.font, TEXT, (panel.right + dx, y + 8))
+            y += row_h
+        hint = ("ÉCHAP : annuler" if status else
+                "ENTRÉE / ÉCHAP : retour au menu        trait jaune = "
+                "longueur 10 demandée par la grille")
+        self.text(hint, self.font_small, MUTED, (w // 2, h - 30),
+                  center=True)
+        pygame.display.flip()
+
+    # ------------------------------------------------------- wall of games
+    def ticks(self):
+        return pygame.time.get_ticks()
+
+    def wall_speed(self):
+        """(moves per game for this frame, slow mode?) and frame timing."""
+        steps, fps = WALL_SPEEDS[self.wall_i]
+        self.clock.tick(fps)
+        return steps, steps * fps <= 30
+
+    def draw_wall(self, boards, stats):
+        """25 small boards like security cameras + statistics panel."""
+        for key in self._events():
+            if key in (pygame.K_PLUS, pygame.K_KP_PLUS, pygame.K_EQUALS,
+                       pygame.K_UP, pygame.K_RIGHT):
+                self.wall_i = min(len(WALL_SPEEDS) - 1, self.wall_i + 1)
+            elif key in (pygame.K_MINUS, pygame.K_KP_MINUS, pygame.K_DOWN,
+                         pygame.K_LEFT):
+                self.wall_i = max(0, self.wall_i - 1)
+        self.screen.fill(BG)
+        w, h = self.screen.get_size()
+        now = pygame.time.get_ticks()
+        # header
+        title = ("Entraînement en direct" if stats["learn"]
+                 else "Mur : sans apprentissage")
+        self.text(title, self.font_title, TEXT, (MARGIN, 22))
+        if (now // 600) % 2:
+            pygame.draw.circle(self.screen, APPLE_RED, (w - 360, 38), 7)
+        self.text("REC", self.font_small, APPLE_RED, (w - 346, 31))
+        self.text("%d parties en parallèle, une seule Q-table"
+                  % len(boards), self.font_small, MUTED, (MARGIN, 58))
+        # the wall of cameras
+        cols = int(len(boards) ** 0.5 + 0.999)
+        gap = 8
+        area = pygame.Rect(MARGIN, 84, h - 84 - 20, h - 84 - 20)
+        tile = (area.w - gap * (cols - 1)) // cols
+        for i, board in enumerate(boards):
+            x = area.x + (i % cols) * (tile + gap)
+            y = area.y + (i // cols) * (tile + gap)
+            self._camera(board, pygame.Rect(x, y, tile, tile), i + 1)
+        # statistics panel
+        px = area.right + 24
+        panel = pygame.Rect(px, 84, w - px - MARGIN, h - 84 - 20)
+        pygame.draw.rect(self.screen, PANEL, panel, border_radius=14)
+        x, y = panel.x + 16, panel.y + 16
+        last = stats["lengths"][-100:]
+        steps, fps = WALL_SPEEDS[self.wall_i]
+        rows = [
+            ("Modèle", stats["model"].split("/")[-1]),
+            ("Sessions terminées", "%d" % stats["sessions"]),
+            ("Epsilon", "%.3f" % stats.get("epsilon", 0)
+             if stats["learn"] else "-"),
+            ("États dans la Q-table", "%d" % stats.get("states", 0)),
+            ("Longueur moy. (100 dern.)",
+             "%.1f" % (sum(last) / len(last)) if last else "-"),
+            ("Meilleure longueur", "%d" % stats["best"]),
+            ("Vitesse / partie", "%d coups/s" % (steps * fps)),
+        ]
+        for label, value in rows:
+            self.text(label, self.font_small, MUTED, (x, y))
+            self.text(value, self.font, TEXT, (panel.right - 16, y - 3),
+                      right=True)
+            y += 27
+        y += 8
+        self.text("Longueur moyenne par 100 sessions", self.font_small,
+                  MUTED, (x, y))
+        chart = pygame.Rect(x, y + 22, panel.w - 32, panel.bottom - y - 92)
+        self._wall_chart(chart, stats["curve"])
+        hy = panel.bottom - 50
+        self.text("+/- : vitesse     ÉCHAP : menu", self.font_small, MUTED,
+                  (x, hy))
+        self.text("trait jaune = longueur 10", self.font_small, MUTED,
+                  (x, hy + 20))
+        pygame.display.flip()
+
+    def _camera(self, board, rect, number):
+        """One small board, drawn like a security camera screen."""
+        pygame.draw.rect(self.screen, CELL, rect, border_radius=6)
+        c = rect.w / board.size
+        for (ax, ay) in board.green:
+            pygame.draw.circle(self.screen, APPLE_GREEN,
+                               (int(rect.x + (ax + 0.5) * c),
+                                int(rect.y + (ay + 0.5) * c)),
+                               max(2, int(c * 0.38)))
+        for (ax, ay) in board.red:
+            pygame.draw.circle(self.screen, APPLE_RED,
+                               (int(rect.x + (ax + 0.5) * c),
+                                int(rect.y + (ay + 0.5) * c)),
+                               max(2, int(c * 0.38)))
+        for i, (sx, sy) in enumerate(board.snake):
+            color = SNAKE_HEAD if i == 0 else SNAKE_BODY
+            if board.done and i == 0:
+                color = APPLE_RED
+            pygame.draw.rect(self.screen, color,
+                             (int(rect.x + sx * c) + 1, int(rect.y + sy * c)
+                              + 1, max(2, int(c) - 1), max(2, int(c) - 1)),
+                             border_radius=2)
+        label = "CAM %02d   L %d" % (number, board.length)
+        lw, lh = self.font_tiny.size(label)
+        pygame.draw.rect(self.screen, BG, (rect.x + 3, rect.y + 3,
+                                           lw + 8, lh + 4), border_radius=4)
+        self.text(label, self.font_tiny, MUTED, (rect.x + 7, rect.y + 5))
+        if board.done:
+            shade = pygame.Surface(rect.size, pygame.SRCALPHA)
+            shade.fill((120, 20, 30, 110))
+            self.screen.blit(shade, rect.topleft)
+            pygame.draw.rect(self.screen, APPLE_RED, rect, 2,
+                             border_radius=6)
+            self.text("GAME OVER", self.font_small, TEXT, rect.center,
+                      center=True)
+        else:
+            pygame.draw.rect(self.screen, GRID, rect, 1, border_radius=6)
+
+    def _wall_chart(self, rect, curve):
+        pygame.draw.rect(self.screen, BG, rect, border_radius=8)
+        if len(curve) < 2:
+            self.text("en attente de 200 sessions...", self.font_small,
+                      MUTED, rect.center, center=True)
+            return
+        top = max(max(curve), 12)
+        area = rect.inflate(-16, -16)
+        ten = area.bottom - int(area.h * 10 / top)
+        pygame.draw.line(self.screen, WARN, (area.x, ten), (area.right, ten))
+        points = [(area.x + int(area.w * i / (len(curve) - 1)),
+                   area.bottom - int(area.h * v / top))
+                  for i, v in enumerate(curve)]
+        pygame.draw.lines(self.screen, ACCENT, False, points, 2)
+        self.text("%.1f" % curve[-1], self.font_small, TEXT,
+                  (area.right, points[-1][1] - 18), right=True)
+
+    # ------------------------------------------------------------ message
+    def message(self, title, text):
+        """Simple screen with a message (errors). Any key to continue."""
+        while True:
+            self.screen.fill(BG)
+            w, h = self.screen.get_size()
+            self.text(title, self.font_title, APPLE_RED, (w // 2, h // 2 - 60),
+                      center=True)
+            for i, line in enumerate(wrap(text, self.font, w - 120)):
+                self.text(line, self.font, TEXT, (w // 2, h // 2 + 30 * i),
+                          center=True)
+            self.text("ENTRÉE : retour au menu", self.font_small, MUTED,
+                      (w // 2, h - 30), center=True)
+            pygame.display.flip()
+            try:
+                keys = self._events()
+            except Back:
+                return
+            if keys or self.clicks:
+                return
+            self.clock.tick(30)
+
     def close(self):
         pygame.quit()
 
@@ -516,14 +880,13 @@ def list_models(folder="models"):
 
 def model_summary(path):
     """Small description of a model file for the lobby."""
-    import json
     if not path or not os.path.isfile(path):
         return ""
     try:
         with open(path) as f:
             data = json.load(f)
-        return "%s: trained %d sessions, %d states in the Q-table" % (
+        return "%s : %d sessions d'entraînement, %d états dans la Q-table" % (
             os.path.basename(path), data.get("sessions", 0),
             len(data.get("q_table", {})))
     except (OSError, ValueError, AttributeError):
-        return "%s: unreadable model file" % os.path.basename(path)
+        return "%s : fichier de modèle illisible" % os.path.basename(path)

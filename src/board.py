@@ -22,7 +22,8 @@ HIT_WALL = "hit_wall"
 HIT_SELF = "hit_self"
 NO_LENGTH = "length_0"
 STARVED = "starved"
-DEATHS = (HIT_WALL, HIT_SELF, NO_LENGTH, STARVED)
+LOOP = "loop"
+DEATHS = (HIT_WALL, HIT_SELF, NO_LENGTH, STARVED, LOOP)
 
 
 class Board:
@@ -59,6 +60,8 @@ class Board:
         self.duration = 0
         self.moves_since_apple = 0
         self.max_length = len(self.snake)
+        # positions of the snake since the last apple (loop detection)
+        self.positions = {tuple(self.snake)}
 
     def _spawn_snake(self):
         """Random head, then a random walk to build a contiguous body."""
@@ -168,6 +171,15 @@ class Board:
         self.max_length = max(self.max_length, self.length)
         if self.starve_limit and self.moves_since_apple >= self.starve_limit:
             return self._end(STARVED)
+        # Loop: the snake is exactly where it already was since the last
+        # apple (same cells, same apples). It is going round in circles.
+        if event == NOTHING:
+            position = tuple(self.snake)
+            if position in self.positions:
+                return self._end(LOOP)
+            self.positions.add(position)
+        else:
+            self.positions = {tuple(self.snake)}
         self.last_event = event
         return event
 
