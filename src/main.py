@@ -117,14 +117,16 @@ class Game:
         self.best_tested = -1.0
         self.verbose = not args.quiet and (gui is not None or args.verbose)
 
-    def info(self, session, action, vision_text):
+    def info(self, session, action, vision_text, label="Dernière action"):
+        """What the side panel shows. `label`: the action is the one just
+        played ("Dernière action") or the one about to be played."""
         b = self.board
         best = max([r["max_length"] for r in self.results] or [0])
         return {
             "session": session, "sessions": self.options["sessions"],
             "length": b.length, "max_length": b.max_length,
             "best_length": max(best, b.max_length),
-            "duration": b.duration, "action": action,
+            "duration": b.duration, "action": action, "action_label": label,
             "epsilon": self.agent.epsilon, "learn": self.agent.learn,
             "vision_text": vision_text, "event": b.last_event,
         }
@@ -138,15 +140,14 @@ class Game:
         while not board.done:
             text = vision_to_text(vision) if (self.verbose or self.gui) \
                 else ""
-            if self.gui:
-                self.gui.show(board, self.info(session, action, text))
             # 1. the interpreter shows the vision, the agent chooses
             action = agent.choose_action(state)
             if self.verbose:
                 print(text)
                 print("-> %s\n" % action)
             if self.gui:
-                self.gui.wait_step(board, self.info(session, action, text))
+                self.gui.wait_step(board, self.info(session, action, text,
+                                                    "Prochaine action"))
             # 2. the board applies the action
             event = board.step(action)
             # 3. the interpreter turns the result into reward + new state
@@ -369,6 +370,7 @@ def human_play(gui, args):
                 "vision_text": "" if board.done
                 else vision_to_text(get_vision(board)),
                 "mode": "JOUEUR HUMAIN", "state": "À TOI DE JOUER",
+                "action_label": "Direction",
                 "speed_text": "%d coups/s" % gui.human_speed,
                 "help": ("FLÈCHES ou ZQSD : diriger",
                          "+/- : vitesse    T : thème",

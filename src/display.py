@@ -707,7 +707,7 @@ class Gui:
             ("Longueur max (session)", info["max_length"]),
             ("Meilleure longueur", info["best_length"]),
             ("Durée", info["duration"]),
-            ("Dernière action", info["action"] or "-"),
+            (info.get("action_label", "Action"), info["action"] or "-"),
             ("Epsilon", "%.3f" % info["epsilon"] if info["learn"] else "-"),
             ("Vitesse", info.get("speed_text", speed_label(self.speed))),
         ]
