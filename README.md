@@ -46,7 +46,8 @@ pip install -r requirements.txt
 | `-seed N` | parties reproductibles |
 
 Touches dans la fenêtre : `ESPACE` coup suivant, `S` mode pas à pas,
-`P` pause, `+`/`-` vitesse, `ESC` retour au menu. Fermer la fenêtre quitte le
+`P` pause, `+`/`-` vitesse, `T` change le style graphique, `ESC` retour au
+menu. Fermer la fenêtre quitte le
 programme (le modèle est quand même sauvegardé si `-save` est donné).
 
 ### Menu des démos
@@ -84,7 +85,7 @@ Le programme suit le schéma du sujet :
 | `src/board.py` | **Environnement** : plateau 10x10, serpent, pommes, règles, game over |
 | `src/interpreter.py` | **Interpréteur** : lit la vision (4 directions depuis la tête), la transforme en *state*, transforme les événements en *rewards* |
 | `src/agent.py` | **Agent** : Q-table, choix epsilon-greedy, mise à jour Q-learning, save/load |
-| `src/display.py` | Affichage pygame : menu, lobby, plateau, panneau de stats, résultats, progression des modèles, mur d'écrans |
+| `src/display.py` | Affichage pygame (fenêtre de taille fixe, deux styles : « Feu », un serpent de lave avec des flammes animées, et « Classique ») : menu, lobby, plateau, panneau de stats, résultats, progression des modèles, mur d'écrans |
 | `src/demos.py` | Les entrées du menu (chaque démo = un jeu d'options, comme la ligne de commande) |
 | `src/navigation.py` | Les événements de navigation : fermer la fenêtre, revenir au menu |
 | `src/main.py` | Ligne de commande et boucle principale qui relie les 3 modules |

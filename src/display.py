@@ -5,37 +5,83 @@ decision for the snake.
 """
 
 import json
+import math
 import os
+import random
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame  # noqa: E402
 
 from src.navigation import Back, Quit  # noqa: E402
 
-# ---------------------------------------------------------------- colors
-BG = (24, 26, 36)
-PANEL = (34, 37, 51)
-CARD = (44, 48, 66)
-GRID = (52, 56, 76)
-CELL = (38, 41, 56)
-TEXT = (229, 231, 235)
-MUTED = (148, 155, 175)
-ACCENT = (96, 165, 250)
-SNAKE_HEAD = (37, 99, 235)
-SNAKE_BODY = (59, 130, 246)
-SNAKE_TAIL = (147, 197, 253)
-APPLE_GREEN = (34, 197, 94)
-APPLE_RED = (239, 68, 68)
-LEAF = (21, 128, 61)
-WARN = (251, 191, 36)
+# ---------------------------------------------------------------- themes
+# Two art directions, switched with the T key. The module-level names
+# below are the colors in use; apply_theme() replaces them.
+THEMES = {
+    # "Feu": a snake of molten lava on basalt, with animated flames.
+    "feu": {
+        "STYLE": "fire",
+        "BG": (13, 8, 7), "PANEL": (26, 16, 13), "CARD": (48, 28, 21),
+        "GRID": (31, 20, 17), "GRID_MAJOR": (92, 40, 18),
+        "CELL": (22, 14, 12), "TEXT": (252, 238, 222),
+        "MUTED": (180, 146, 126), "ACCENT": (251, 146, 60),
+        "SNAKE_HEAD": (255, 236, 170), "SNAKE_BODY": (251, 146, 40),
+        "SNAKE_TAIL": (150, 24, 12), "APPLE_GREEN": (74, 222, 128),
+        "APPLE_RED": (220, 30, 45), "LEAF": (34, 197, 94),
+        "WARN": (250, 204, 21),
+    },
+    # "Classique": rounded blocks on a dark grid.
+    "classique": {
+        "STYLE": "blocks",
+        "BG": (24, 26, 36), "PANEL": (34, 37, 51), "CARD": (44, 48, 66),
+        "GRID": (52, 56, 76), "GRID_MAJOR": (70, 75, 98),
+        "CELL": (38, 41, 56), "TEXT": (229, 231, 235),
+        "MUTED": (148, 155, 175), "ACCENT": (96, 165, 250),
+        "SNAKE_HEAD": (37, 99, 235), "SNAKE_BODY": (59, 130, 246),
+        "SNAKE_TAIL": (147, 197, 253), "APPLE_GREEN": (34, 197, 94),
+        "APPLE_RED": (239, 68, 68), "LEAF": (21, 128, 61),
+        "WARN": (251, 191, 36),
+    },
+}
+THEME_NAMES = ("feu", "classique")
+# colors of a flame particle as it cools down: yellow, orange, red, ember
+FLAME_COLORS = ((255, 226, 140), (255, 150, 40), (225, 70, 18), (120, 26, 8))
+PALETTES = {
+    "flame": FLAME_COLORS,
+    "green": ((210, 255, 220), (110, 231, 160), (34, 170, 90), (14, 70, 40)),
+    "red": ((255, 190, 170), (235, 80, 70), (160, 24, 24), (70, 8, 8)),
+}
+
+STYLE = "fire"
+BG = PANEL = CARD = GRID = GRID_MAJOR = CELL = (0, 0, 0)
+TEXT = MUTED = ACCENT = WARN = (0, 0, 0)
+SNAKE_HEAD = SNAKE_BODY = SNAKE_TAIL = (0, 0, 0)
+APPLE_GREEN = APPLE_RED = LEAF = (0, 0, 0)
+
+
+def apply_theme(name):
+    """Use the colors of a theme for every screen."""
+    globals().update(THEMES[name])
+
+
+apply_theme("feu")
 
 SPEEDS = (1, 2, 4, 8, 15, 30, 60, 120, 0)   # moves per second, 0 = max
 # wall of games: (moves per game for each frame, frames per second)
 WALL_SPEEDS = ((1, 2), (1, 5), (1, 10), (1, 30), (2, 30), (5, 30),
                (20, 30), (100, 30))
-PANEL_W = 320
 MARGIN = 24
-MIN_H = 700
+# The window has a fixed size: the board is scaled inside a fixed square,
+# whatever the board size.
+WIN_W, WIN_H = 1024, 700
+BOARD_AREA = WIN_H - 2 * MARGIN
+PANEL_X = MARGIN + BOARD_AREA + MARGIN
+PANEL_W = WIN_W - PANEL_X - MARGIN
+
+
+def lerp(a, b, t):
+    """Color between a (t = 0) and b (t = 1)."""
+    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 
 EVENTS = {
@@ -89,10 +135,21 @@ class Gui:
         self.speed_i = nearest_speed_index(speed)
         self.step_by_step = step_by_step
         self.paused = False
-        self.screen = None
         self.clicks = []          # mouse clicks of the last _events() call
         self.mouse = (-1, -1)     # last mouse position
+        self.theme = THEME_NAMES[0]
+        self.sprites = {}         # cache of the flame sprites
+        self.particles = []       # flames: [x, y, vx, vy, age, life, size]
+        self.last_tick = 0
+        self.burst = False        # sparks already thrown for this death
+        self.screen = pygame.display.set_mode((WIN_W, WIN_H))
         self.resize(board_size)
+
+    def toggle_theme(self):
+        """T key: switch between the art directions."""
+        i = THEME_NAMES.index(self.theme)
+        self.theme = THEME_NAMES[(i + 1) % len(THEME_NAMES)]
+        apply_theme(self.theme)
 
     def configure(self, speed, step_by_step):
         """Speed and step mode used by the next game."""
@@ -106,15 +163,17 @@ class Gui:
         return SPEEDS[self.speed_i]
 
     def resize(self, board_size):
+        """Fit a board of any size in the fixed board square.
+
+        The window never changes: only the size of the cells does.
+        """
         self.board_size = board_size
-        self.cell = max(16, min(56, 600 // board_size))
+        self.cell = BOARD_AREA // board_size
         self.board_px = self.cell * board_size
-        width = self.board_px + 2 * MARGIN + PANEL_W
-        height = max(MIN_H, self.board_px + 2 * MARGIN)
-        if self.screen is None or self.screen.get_size() != (width, height):
-            self.screen = pygame.display.set_mode((width, height))
-        self.board_rect = pygame.Rect(MARGIN, (height - self.board_px) // 2,
+        offset = (BOARD_AREA - self.board_px) // 2
+        self.board_rect = pygame.Rect(MARGIN + offset, MARGIN + offset,
                                       self.board_px, self.board_px)
+        self.particles = []
 
     def text(self, txt, font, color, pos, center=False, right=False):
         surf = font.render(str(txt), True, color)
@@ -141,6 +200,9 @@ class Gui:
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
                     raise Back()
+                if event.key == pygame.K_t:
+                    self.toggle_theme()
+                    continue
                 keys.append(event.key)
             elif event.type == pygame.MOUSEMOTION:
                 self.mouse = event.pos
@@ -169,6 +231,201 @@ class Gui:
 
     # ------------------------------------------------------------ the board
     def draw_board(self, board, dead=False):
+        if STYLE == "fire":
+            self._draw_board_fire(board, dead)
+        else:
+            self._draw_board_blocks(board, dead)
+
+    # --- "Feu" art direction
+    def _draw_board_fire(self, board, dead):
+        r, c, n = self.board_rect, self.cell, board.size
+        pygame.draw.rect(self.screen, GRID_MAJOR, r.inflate(10, 10),
+                         border_radius=8)
+        pygame.draw.rect(self.screen, ACCENT, r.inflate(4, 4), 1,
+                         border_radius=6)
+        for y in range(n):                       # basalt tiles
+            for x in range(n):
+                color = CELL if (x + y) % 2 else GRID
+                pygame.draw.rect(self.screen, color,
+                                 (r.x + x * c, r.y + y * c, c, c))
+        dt = self._frame_time()
+        for (x, y) in board.green:
+            self._fire_apple(x, y, "green", dt)
+        for (x, y) in board.red:
+            self._fire_apple(x, y, "red", dt)
+        self._emit(r.x + random.uniform(0, r.w), r.bottom - c * 0.2, c,
+                   0.6 * dt, speed=0.5, scale=0.35)    # floating embers
+        if board.snake:
+            self._lava_snake(board, dead, dt)
+        self._flames(dt)
+        if board.snake:
+            self._eyes(board)
+
+    def _fire_apple(self, x, y, kind, dt):
+        """An apple of the volcano world: shaded fruit with a shadow on the
+        basalt, a slowly pulsing glow and its own particles (green sparkles
+        for the bonus, dark red embers for the malus)."""
+        r, c = self.board_rect, self.cell
+        cx, cy = r.x + x * c + c // 2, r.y + y * c + c // 2
+        t = pygame.time.get_ticks() / 1000
+        pulse = 0.5 + 0.5 * math.sin(t * 2.6 + x * 1.7 + y * 2.3)
+        stage = 1 if kind == "green" else 2
+        glow = self._sprite(c * 0.75, stage, power=round(0.22 + 0.14 * pulse,
+                                                         2), palette=kind)
+        self.screen.blit(glow, (cx - glow.get_width() // 2,
+                                cy - glow.get_height() // 2),
+                         special_flags=pygame.BLEND_ADD)
+        apple = self._apple_surface(kind, c)
+        self.screen.blit(apple, (cx - c // 2, cy - c // 2))
+        rate = (5 if kind == "green" else 3) * dt
+        self._emit(cx, cy - c * 0.1, c, rate, speed=0.45, scale=0.35,
+                   spread=0.25, palette=kind)
+
+    def _apple_surface(self, kind, c):
+        """The apple drawing for a cell size, computed once."""
+        key = ("apple", kind, c)
+        if key in self.sprites:
+            return self.sprites[key]
+        surf = pygame.Surface((c, c), pygame.SRCALPHA)
+        rad = c * 0.30
+        mx, my = c / 2, c / 2 + c * 0.04
+        shadow = pygame.Rect(0, 0, int(rad * 2.1), max(2, int(rad * 0.55)))
+        shadow.center = (int(mx), int(my + rad * 0.95))
+        pygame.draw.ellipse(surf, (0, 0, 0, 110), shadow)
+        if kind == "green":
+            dark, light = (16, 92, 48), (134, 239, 172)
+        else:
+            dark, light = (92, 10, 16), (244, 88, 88)
+        lobes = ((-0.36, 0.0, 0.80), (0.36, 0.0, 0.80), (0.0, 0.26, 0.78))
+
+        def shape(scale, color, dx=0.0, dy=0.0):
+            for (ox, oy, rr) in lobes:
+                pygame.draw.circle(surf, color,
+                                   (int(mx + (ox * scale + dx) * rad),
+                                    int(my + (oy * scale + dy) * rad)),
+                                   max(1, int(rr * rad * scale)))
+
+        if kind == "red":                     # charred outline
+            shape(1.12, (22, 4, 6))
+        for k in range(14):                   # volume: lit from top-left
+            shape(1 - k * 0.055, lerp(dark, light, (k / 13) ** 0.8),
+                  -k * 0.022, -k * 0.022)
+        shine = pygame.Rect(0, 0, max(2, int(rad * 0.42)),
+                            max(2, int(rad * 0.28)))
+        shine.center = (int(mx - rad * 0.36), int(my - rad * 0.34))
+        pygame.draw.ellipse(surf, lerp(light, (255, 255, 255), 0.7), shine)
+        top = (int(mx), int(my - rad * 0.62))
+        tip = (int(mx + rad * 0.18), int(my - rad * 1.12))
+        pygame.draw.line(surf, (70, 42, 26), top, tip, max(2, int(c / 22)))
+        leaf_size = (max(4, int(rad * 0.9)), max(2, int(rad * 0.42)))
+        leaf = pygame.Surface(leaf_size, pygame.SRCALPHA)
+        pygame.draw.ellipse(leaf, (34, 160, 74), leaf.get_rect())
+        leaf = pygame.transform.rotate(leaf, 25)
+        surf.blit(leaf, (tip[0] - 1, tip[1] - leaf.get_height() // 2 - 1))
+        self.sprites[key] = surf
+        return surf
+
+    def _frame_time(self):
+        """Seconds since the previous frame (to animate the flames)."""
+        now = pygame.time.get_ticks()
+        dt = min(0.05, (now - self.last_tick) / 1000) if self.last_tick else 0
+        self.last_tick = now
+        return dt
+
+    def _emit(self, x, y, c, amount, speed=1.0, scale=1.0, spread=0.3,
+              palette="flame"):
+        """Add flame particles at (x, y). `amount` can be fractional."""
+        count = int(amount) + (random.random() < amount - int(amount))
+        for _ in range(count):
+            self.particles.append([
+                x + random.uniform(-spread, spread) * c,
+                y + random.uniform(-spread, spread) * c,
+                random.uniform(-0.35, 0.35) * c,
+                -random.uniform(0.5, 1.4) * c * speed,
+                0.0, random.uniform(0.35, 0.7),
+                random.uniform(0.24, 0.46) * c * scale, palette])
+
+    def _sprite(self, size, stage, power=1.0, palette="flame"):
+        """A round glowing sprite, drawn with additive blending."""
+        size = max(2, int(size))
+        key = (size, stage, power, palette)
+        if key not in self.sprites:
+            surf = pygame.Surface((2 * size, 2 * size))    # black = no light
+            color = PALETTES[palette][stage]
+            for i in range(size, 0, -1):
+                k = (1 - i / size) ** 1.4 * power
+                pygame.draw.circle(surf, tuple(int(ch * k) for ch in color),
+                                   (size, size), i)
+            self.sprites[key] = surf
+        return self.sprites[key]
+
+    def _flames(self, dt):
+        """Move, cool down and draw every flame particle."""
+        alive = []
+        for p in self.particles:
+            p[4] += dt
+            if p[4] >= p[5]:
+                continue
+            p[0] += p[2] * dt
+            p[1] += p[3] * dt
+            p[3] -= p[6] * 2.5 * dt             # hot air goes up faster
+            t = p[4] / p[5]
+            size = p[6] * (1 - 0.6 * t)
+            sprite = self._sprite(size, min(3, int(t * 4)), palette=p[7])
+            self.screen.blit(sprite, (p[0] - size, p[1] - size),
+                             special_flags=pygame.BLEND_ADD)
+            alive.append(p)
+        self.particles = alive[-900:]
+
+    def _lava_snake(self, board, dead, dt):
+        """A thick body of molten lava with a bright core, glowing on the
+        board, and flames escaping from it."""
+        r, c = self.board_rect, self.cell
+        pts = [(r.x + x * c + c // 2, r.y + y * c + c // 2)
+               for (x, y) in board.snake]
+        n = len(pts)
+        for (px, py) in pts[::2]:                  # glow under the body
+            glow = self._sprite(c * 0.9, 1, power=0.35)
+            self.screen.blit(glow, (px - glow.get_width() // 2,
+                                    py - glow.get_height() // 2),
+                             special_flags=pygame.BLEND_ADD)
+
+        def color(i):
+            t = i / max(1, n - 1)
+            if dead:
+                return lerp((90, 40, 30), (40, 24, 20), t)     # ashes
+            if t < 0.5:
+                return lerp(SNAKE_HEAD, SNAKE_BODY, t * 2)
+            return lerp(SNAKE_BODY, SNAKE_TAIL, (t - 0.5) * 2)
+
+        def width(i):
+            return max(3, int(c * (0.84 - 0.3 * i / max(1, n - 1))))
+
+        for i in range(n - 1, 0, -1):
+            pygame.draw.line(self.screen, color(i), pts[i], pts[i - 1],
+                             width(i))
+            pygame.draw.circle(self.screen, color(i), pts[i], width(i) // 2)
+        if not dead:                              # molten core
+            for i in range(n - 1, 0, -1):
+                core = lerp(color(i), (255, 214, 102), 0.55)
+                pygame.draw.line(self.screen, core, pts[i], pts[i - 1],
+                                 max(1, width(i) // 3))
+        head = (120, 50, 35) if dead else SNAKE_HEAD
+        pygame.draw.circle(self.screen, head, pts[0], int(width(0) * 0.6))
+        hx, hy = pts[0]
+        if dead:
+            if not self.burst:                    # sparks, once per death
+                self._emit(hx, hy, c, 45, speed=1.8, spread=0.5)
+                self.burst = True
+            return
+        self.burst = False
+        self._emit(hx, hy - c * 0.25, c, 150 * dt, speed=1.4, scale=1.3)
+        rate = 14 * min(1.0, 40 / n) * dt
+        for (px, py) in pts[1:]:
+            self._emit(px, py - c * 0.15, c, rate, scale=0.9)
+
+    # --- "Classique" art direction
+    def _draw_board_blocks(self, board, dead):
         r = self.board_rect
         pygame.draw.rect(self.screen, GRID, r.inflate(8, 8), border_radius=10)
         c = self.cell
@@ -222,11 +479,13 @@ class Gui:
 
     # ------------------------------------------------------------ side panel
     def draw_panel(self, info):
-        x0 = self.board_rect.right + MARGIN
-        w = PANEL_W - MARGIN
+        x0, w = PANEL_X, PANEL_W
         h = self.screen.get_height()
         pygame.draw.rect(self.screen, PANEL, (x0, 16, w, h - 32),
                          border_radius=14)
+        if STYLE == "fire":
+            pygame.draw.rect(self.screen, GRID_MAJOR, (x0, 16, w, h - 32), 1,
+                             border_radius=14)
         x = x0 + 18
         y = 30
         self.text("Learn2Slither", self.font_title, ACCENT, (x, y))
@@ -253,7 +512,8 @@ class Gui:
         y += 6
         self.text("Vision du serpent", self.font_small, MUTED, (x, y))
         y += 22
-        y = self._draw_vision(info.get("vision_text", ""), x, y)
+        y = self._draw_vision(info.get("vision_text", ""), x, y,
+                              h - 170 - y, w - 36)
         y = max(y + 10, h - 150)
         state = "PAS À PAS" if self.step_by_step else (
             "PAUSE" if self.paused else "EN COURS")
@@ -261,15 +521,19 @@ class Gui:
                   (x, y))
         y += 30
         for line in ("ESPACE : coup suivant   S : pas à pas",
-                     "P : pause    +/- : vitesse",
+                     "P : pause    +/- : vitesse    T : thème",
                      "ÉCHAP : retour au menu"):
             self.text(line, self.font_small, MUTED, (x, y))
             y += 20
 
-    def _draw_vision(self, vision_text, x, y):
+    def _draw_vision(self, vision_text, x, y, max_h, max_w):
+        """The vision cross, scaled to fit in max_w x max_h pixels."""
         lines = vision_text.split("\n") if vision_text else []
-        size = 15 if len(lines) <= 14 else 10
-        step = size + 1
+        if not lines:
+            return y
+        cols = max(len(line) for line in lines)
+        step = max(3, min(16, max_h // len(lines), max_w // cols))
+        size = max(2, step - 1)
         colors = {"G": APPLE_GREEN, "R": APPLE_RED, "H": SNAKE_HEAD,
                   "S": SNAKE_BODY, "W": MUTED, "0": GRID}
         for row, line in enumerate(lines):
@@ -323,7 +587,9 @@ class Gui:
             self._game_keys(self._events())
             if self.step_by_step or self.paused:
                 return self.wait_step(board, info)
-            self.clock.tick(120)
+            if STYLE == "fire":
+                self.show(board, info)          # flames keep moving
+            self.clock.tick(60)
 
     def game_over(self, board, info):
         """Short game over screen between two sessions."""
@@ -338,6 +604,7 @@ class Gui:
                     return
             elif pygame.time.get_ticks() - start > 900 or step:
                 return
+            self.show(board, info, dead=True)
             self.clock.tick(30)
 
     # -------------------------------------------------------------- lobby
@@ -451,18 +718,33 @@ class Gui:
             self.text(info, self.font_small, MUTED, (w // 2, box.bottom + 18),
                       center=True)
         self.text("HAUT/BAS : choisir    GAUCHE/DROITE : modifier    "
-                  "ENTRÉE : lancer    ÉCHAP : menu",
+                  "ENTRÉE : lancer    T : thème    ÉCHAP : menu",
                   self.font_small, MUTED, (w // 2, h - 28), center=True)
         pygame.display.flip()
 
     def _title_snake(self, cx, cy):
         c = 22
         cells = [(-3, 0), (-2, 0), (-1, 0), (0, 0), (1, 0), (1, -1)]
-        for i, (x, y) in enumerate(cells):
-            color = SNAKE_HEAD if i == len(cells) - 1 else SNAKE_BODY
-            pygame.draw.rect(self.screen, color,
-                             (cx + x * c, cy + y * c, c - 3, c - 3),
-                             border_radius=6)
+        if STYLE == "fire":
+            pts = [(cx + x * c + c // 2, cy + y * c + c // 2)
+                   for (x, y) in cells]
+            for i in range(len(pts) - 1):
+                color = lerp(SNAKE_TAIL, SNAKE_BODY, i / (len(pts) - 1))
+                pygame.draw.line(self.screen, color, pts[i], pts[i + 1],
+                                 c - 4)
+                pygame.draw.circle(self.screen, color, pts[i], (c - 4) // 2)
+            pygame.draw.circle(self.screen, SNAKE_HEAD, pts[-1], c // 2)
+            dt = self._frame_time()
+            self._emit(pts[-1][0], pts[-1][1] - 6, c, 60 * dt)
+            for (px, py) in pts[:-1]:
+                self._emit(px, py - 4, c, 8 * dt, scale=0.8)
+            self._flames(dt)
+        else:
+            for i, (x, y) in enumerate(cells):
+                color = SNAKE_HEAD if i == len(cells) - 1 else SNAKE_BODY
+                pygame.draw.rect(self.screen, color,
+                                 (cx + x * c, cy + y * c, c - 3, c - 3),
+                                 border_radius=6)
         pygame.draw.circle(self.screen, APPLE_GREEN,
                            (cx + 3 * c + c // 2, cy - c + c // 2), c // 2 - 2)
         pygame.draw.circle(self.screen, APPLE_RED,
@@ -637,8 +919,8 @@ class Gui:
                 self.text(line, self.font_mono, APPLE_GREEN,
                           (x + 12, cy + 10 + 18 * i))
         self.text("HAUT/BAS ou souris : choisir      ENTRÉE ou clic : lancer"
-                  "      ÉCHAP : quitter", self.font_small, MUTED,
-                  (w // 2, h - 30), center=True)
+                  "      T : thème      ÉCHAP : quitter", self.font_small,
+                  MUTED, (w // 2, h - 30), center=True)
         pygame.display.flip()
         return rows
 
@@ -782,8 +1064,8 @@ class Gui:
         chart = pygame.Rect(x, y + 22, panel.w - 32, panel.bottom - y - 92)
         self._wall_chart(chart, stats["curve"])
         hy = panel.bottom - 50
-        self.text("+/- : vitesse     ÉCHAP : menu", self.font_small, MUTED,
-                  (x, hy))
+        self.text("+/- : vitesse   T : thème   ÉCHAP : menu",
+                  self.font_small, MUTED, (x, hy))
         self.text("trait jaune = longueur 10", self.font_small, MUTED,
                   (x, hy + 20))
         pygame.display.flip()
