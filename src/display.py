@@ -191,7 +191,8 @@ class Gui:
         if info.current_w > 0 and info.current_h > 0:
             k = min(0.92 * info.current_w / WIN_W,
                     0.85 * info.current_h / WIN_H)
-            k = max(0.5, k)
+            # never enlarge by default: 1:1 pixels stay sharp
+            k = max(0.5, min(1.0, k))
         self.windowed = (int(WIN_W * k), int(WIN_H * k))
         os.environ.setdefault("SDL_VIDEO_CENTERED", "1")
         pygame.display.set_icon(make_icon())
