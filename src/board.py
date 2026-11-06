@@ -30,7 +30,7 @@ class Board:
     """A size x size snake board with green and red apples."""
 
     def __init__(self, size=10, green_apples=2, red_apples=1,
-                 start_length=3, starve_limit=0, seed=None):
+                 start_length=3, starve_limit=0, seed=None, loop_rule=True):
         if size < 3:
             raise ValueError("board size must be at least 3")
         self.size = size
@@ -40,6 +40,9 @@ class Board:
         # Optional safety: end the session if the snake does not eat any
         # apple during `starve_limit` moves (0 = disabled).
         self.starve_limit = starve_limit
+        # End the session when the snake goes round in circles (see step).
+        # Disabled for a human player, who may circle on purpose.
+        self.loop_rule = loop_rule
         self.rng = random.Random(seed)
         self.reset()
 
@@ -173,7 +176,7 @@ class Board:
             return self._end(STARVED)
         # Loop: the snake is exactly where it already was since the last
         # apple (same cells, same apples). It is going round in circles.
-        if event == NOTHING:
+        if event == NOTHING and self.loop_rule:
             position = tuple(self.snake)
             if position in self.positions:
                 return self._end(LOOP)

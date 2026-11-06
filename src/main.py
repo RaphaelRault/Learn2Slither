@@ -347,6 +347,60 @@ def wall(gui, args, load=None, learn=True, count=25):
         gui.draw_wall(boards, stats)
 
 
+def human_play(gui, args):
+    """Menu entry "Jouer toi-même": the player moves the snake with the
+    keyboard. Same board and rules; the agent is not used at all."""
+    from src.board import MOVES
+    board = Board(size=10, starve_limit=0, loop_rule=False)
+    gui.resize(10)
+    best, games = 0, 0
+    while True:
+        board.reset()
+        games += 1
+        direction = None
+
+        def info(hint=None):
+            return {
+                "session": games, "sessions": games, "learn": False,
+                "length": board.length, "max_length": board.max_length,
+                "best_length": max(best, board.max_length),
+                "duration": board.duration, "action": direction,
+                "epsilon": 0.0, "event": board.last_event,
+                "vision_text": "" if board.done
+                else vision_to_text(get_vision(board)),
+                "mode": "JOUEUR HUMAIN", "state": "À TOI DE JOUER",
+                "speed_text": "%d coups/s" % gui.human_speed,
+                "help": ("FLÈCHES ou ZQSD : diriger",
+                         "+/- : vitesse    T : thème",
+                         "F11 : plein écran    ÉCHAP : menu"),
+                "hint": hint,
+            }
+
+        queue = gui.human_wait(board, info("Appuie sur une flèche"), 0)
+        while not board.done:
+            while queue:                      # next valid turn
+                wanted = queue.pop(0)
+                dx, dy = MOVES[wanted]
+                hx, hy = board.head
+                neck = board.snake[1] if board.length > 1 else None
+                if (hx + dx, hy + dy) != neck:   # no U-turn into the neck
+                    direction = wanted
+                    break
+            if direction is None:
+                queue = gui.human_wait(board, info("Appuie sur une flèche"),
+                                       0)
+                continue
+            board.step(direction)
+            if not board.done:
+                queue += gui.human_wait(board, info(),
+                                        1000 // gui.human_speed)
+                queue = queue[-2:]            # keep the last 2 turns
+        best = max(best, board.max_length)
+        print("You: game over (%s), length = %d, best = %d"
+              % (board.last_event, board.length, best))
+        gui.human_game_over(board, info("ENTRÉE : rejouer   ÉCHAP : menu"))
+
+
 def run_visual(args, options):
     """Graphical mode: main menu, lobby, games, results."""
     from src.demos import DEMOS, demo_options
@@ -369,6 +423,12 @@ def run_visual(args, options):
                 elif entry["kind"] == "bench":
                     try:
                         benchmark(gui, args)
+                    except Back:
+                        pass
+                    continue
+                elif entry["kind"] == "human":
+                    try:
+                        human_play(gui, args)
                     except Back:
                         pass
                     continue

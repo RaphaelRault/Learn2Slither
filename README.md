@@ -46,19 +46,24 @@ pip install -r requirements.txt
 | `-seed N` | parties reproductibles |
 
 Touches dans la fenêtre : `ESPACE` coup suivant, `S` mode pas à pas,
-`P` pause, `+`/`-` vitesse, `T` change le style graphique, `ESC` retour au
-menu. Fermer la fenêtre quitte le
+`P` pause, `+`/`-` vitesse, `T` change le style graphique (Classique, Feu,
+Néon / Arcade), `F11` plein écran,
+`ESC` retour au menu. La fenêtre s'ouvre à environ 85 % de la hauteur de
+l'écran et peut être redimensionnée : le jeu est dessiné en 1024 x 700 puis
+agrandi en gardant ses proportions. Fermer la fenêtre quitte le
 programme (le modèle est quand même sauvegardé si `-save` est donné).
 
 ### Menu des démos
 
-`./snake` sans option ouvre un menu qui regroupe toutes les démos de la
-correction. Pour chaque entrée, il affiche la case de la grille concernée et
-la commande équivalente :
+`./snake` sans option ouvre un menu en carrousel, comme l'écran de sélection
+d'une borne d'arcade (GAUCHE/DROITE ou souris, ENTRÉE pour lancer). Chaque
+carte affiche une démo de la correction, la case de la grille concernée et la
+commande équivalente :
 
 | Entrée | Ce qu'elle montre |
 |---|---|
 | Partie personnalisée | panneau de configuration (modèle, sessions, taille, vitesse, apprentissage, pas à pas, sauvegarde) |
+| Jouer toi-même | c'est toi qui diriges le serpent (flèches ou ZQSD), mêmes règles ; l'agent n'est pas utilisé |
 | Meilleur modèle | `best.txt`, 10 sessions sans apprendre |
 | Pas à pas | une session coup par coup, vision et action dans le terminal |
 | Apprentissage depuis zéro | Q-table vide : exploration, coups au hasard |
@@ -85,7 +90,7 @@ Le programme suit le schéma du sujet :
 | `src/board.py` | **Environnement** : plateau 10x10, serpent, pommes, règles, game over |
 | `src/interpreter.py` | **Interpréteur** : lit la vision (4 directions depuis la tête), la transforme en *state*, transforme les événements en *rewards* |
 | `src/agent.py` | **Agent** : Q-table, choix epsilon-greedy, mise à jour Q-learning, save/load |
-| `src/display.py` | Affichage pygame (fenêtre de taille fixe, deux styles : « Feu », un serpent de lave avec des flammes animées, et « Classique ») : menu, lobby, plateau, panneau de stats, résultats, progression des modèles, mur d'écrans |
+| `src/display.py` | Affichage pygame (fenêtre redimensionnable et plein écran, dessin en 1024 x 700 indépendant de la taille du plateau, icône de fenêtre dessinée en code, 3 styles : « Classique » par défaut, « Feu » et « Néon / Arcade ») : menu en carrousel, lobby, plateau, panneau de stats, résultats, progression des modèles, mur d'écrans |
 | `src/demos.py` | Les entrées du menu (chaque démo = un jeu d'options, comme la ligne de commande) |
 | `src/navigation.py` | Les événements de navigation : fermer la fenêtre, revenir au menu |
 | `src/main.py` | Ligne de commande et boucle principale qui relie les 3 modules |

@@ -18,6 +18,16 @@ DEMOS = [
         "command": "./snake -sessions N -load FILE -save FILE ...",
     },
     {
+        "section": "Jouer",
+        "kind": "human",
+        "title": "Jouer toi-même",
+        "text": "C'est toi qui diriges le serpent : flèches ou ZQSD. Mêmes "
+                "règles que l'IA : vert +1, rouge -1, mur ou corps = fin. "
+                "+/- : vitesse. Essaie de battre best.txt !",
+        "grid": "Hors grille (pour s'amuser)",
+        "command": "./snake puis « Jouer toi-même »",
+    },
+    {
         "section": "Démos de correction",
         "kind": "game",
         "title": "Meilleur modèle",
@@ -109,11 +119,9 @@ DEMOS = [
         "section": "Mur d'écrans",
         "kind": "wall",
         "title": "Entraînement en direct",
-        "text": "25 parties jouent en même temps, comme un mur de caméras. "
-                "Elles partagent UNE seule Q-table, vide au départ : chaque "
-                "coup de chaque partie la met à jour. On voit le serpent "
-                "passer du hasard complet à un jeu correct. +/- : vitesse "
-                "(jusqu'à x100).",
+        "text": "25 parties en parallèle partagent UNE seule Q-table, vide "
+                "au départ. On voit le serpent passer du hasard complet à "
+                "un jeu correct. +/- : vitesse (jusqu'à x100).",
         "grid": "Part 5 Q-learning  /  Features (entraînement)",
         "command": "./snake -sessions 20000 -visual off",
         "options": {"load": None, "learn": True},
