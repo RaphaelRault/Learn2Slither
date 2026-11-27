@@ -48,9 +48,9 @@ pip install -r requirements.txt
 Touches dans la fenêtre : `ESPACE` coup suivant, `S` mode pas à pas,
 `P` pause, `+`/`-` vitesse, `T` change le style graphique (Classique, Feu,
 Néon / Arcade), `F11` plein écran,
-`ESC` retour au menu. La fenêtre s'ouvre à environ 85 % de la hauteur de
-l'écran et peut être redimensionnée : le jeu est dessiné en 1024 x 700 puis
-agrandi en gardant ses proportions. Fermer la fenêtre quitte le
+`ESC` retour au menu. La fenêtre s'ouvre en 1024 x 700 (plus petite
+si l'écran ne suffit pas) et peut être redimensionnée : le jeu est dessiné en
+1024 x 700 puis mis à l'échelle en gardant ses proportions. Fermer la fenêtre quitte le
 programme (le modèle est quand même sauvegardé si `-save` est donné).
 
 ### Menu des démos
@@ -130,7 +130,7 @@ Pour **chacune des 4 directions**, l'interpréteur résume la ligne en 4 caract�
 | bloqueur | ce qui arrête la vue : mur `W` ou corps du serpent `S` | `W` / `S` |
 
 Le state est la concaténation `UP|LEFT|DOWN|RIGHT`, par exemple
-`010W|000W|100S|000W` : à gauche une pomme verte visible, en bas le corps
+`010W|000W|100S|000W` : en haut une pomme verte visible, en bas le corps
 juste à côté.
 
 Pourquoi ce choix :
